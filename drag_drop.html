@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            margin: 0;
+            padding: 10px;
+            background: #f5f5f5;
+        }
+        
+        .task-table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+        
+        .task-table th {
+            background: #991f2b;
+            color: white;
+            padding: 10px;
+            text-align: left;
+            font-weight: 600;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+        
+        .task-table td {
+            padding: 8px 10px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .task-row {
+            transition: all 0.2s;
+            cursor: move;
+        }
+        
+        .task-row:hover {
+            background: #f0f7ff;
+        }
+        
+        .task-row.dragging {
+            opacity: 0.5;
+        }
+        
+        .task-row.drag-over {
+            background: #e3f2fd;
+            border-top: 2px solid #2196f3;
+        }
+        
+        .task-row.milestone {
+            background: #e8e8e8;
+            font-weight: bold;
+        }
+        
+        .task-row.main-milestone {
+            background: #991f2b;
+            color: white;
+            font-weight: bold;
+        }
+        
+        .task-row.predecessor-highlight {
+            background: lightgreen !important;
+        }
+        
+        .task-row.successor-highlight {
+            background: lightcoral !important;
+        }
+        
+        .task-row.link-mode {
+            cursor: crosshair;
+        }
+        
+        .task-row.link-source {
+            background: #ffeb3b !important;
+            animation: pulse 1s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.7; }
+            100% { opacity: 1; }
+        }
+        
+        .task-name {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        
+        .expand-icon {
+            cursor: pointer;
+            user-select: none;
+            width: 20px;
+            display: inline-block;
+        }
+        
+        .indent {
+            display: inline-block;
+            width: 20px;
+        }
+        
+        input[type="number"], input[type="text"] {
+            width: 100%;
+            padding: 4px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+        
+        input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+        
+        select {
+            width: 100%;
+            padding: 4px;
+            border: 1px solid #ddd;
+            border-radius: 3px;
+        }
+        
+        .action-btn {
+            padding: 4px 8px;
+            margin: 0 2px;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 12px;
+            background: #f0f0f0;
+        }
+        
+        .action-btn:hover {
+            background: #e0e0e0;
+        }
+        
+        .action-btn.delete {
+            background: #ffebee;
+            color: #c62828;
+        }
+        
+        .action-btn.delete:hover {
+            background: #ffcdd2;
+        }
+        
+        .add-item-btn {
+            padding: 8px 16px;
+            margin: 10px 0;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        
+        .add-item-btn:hover {
+            background: #45a049;
+        }
+        
+        .link-mode-btn {
+            padding: 8px 16px;
+            margin: 10px 5px;
+            background: #2196F3;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        
+        .link-mode-btn.active {
+            background: #f44336;
+        }
+        
+        .info-bar {
+            padding: 10px;
+            background: #e3f2fd;
+            border-radius: 4px;
+            margin: 10px 0;
+            display: none;
+        }
+        
+        .info-bar.active {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <button class="add-item-btn" onclick="addNewItem()">➕ Add New Item</button>
+        <button class="link-mode-btn" id="linkModeBtn" onclick="toggleLinkMode()">🔗 Link Mode (Off)</button>
+        <button class="add-item-btn" onclick="calculateDates()">📅 Calculate Dates</button>
+    </div>
+    
+    <div class="info-bar" id="infoBar">
+        Click on a task to select it as the source, then click on another task to set it as the predecessor.
+    </div>
+    
+    <table class="task-table" id="taskTable">
+        <thead>
+            <tr>
+                <th width="30%">Task/Milestone</th>
+                <th width="10%">Duration</th>
+                <th width="10%">Price ($)</th>
+                <th width="12%">Start Date</th>
+                <th width="12%">End Date</th>
+                <th width="12%">Predecessor</th>
+                <th width="6%">Type</th>
+                <th width="4%">✓</th>
+                <th width="4%">Actions</th>
+            </tr>
+        </thead>
+        <tbody id="taskTableBody">
+            <!-- Rows will be dynamically inserted here -->
+        </tbody>
+    </table>
+    
+    <script>
+        let tasks = [];
+        let expandedItems = new Set();
+        let linkMode = false;
+        let linkSourceId = null;
+        let draggedElement = null;
+        let draggedItemId = null;
+        
+        // Initialize with sample data
+        function initializeTasks() {
+            // This would be populated from Streamlit
+            tasks = window.parent.taskData || [];
+            renderTable();
+        }
+        
+        function renderTable() {
+            const tbody = document.getElementById('taskTableBody');
+            tbody.innerHTML = '';
+            
+            function renderItem(item, level = 0, parentExpanded = true) {
+                if (!parentExpanded) return;
+                
+                const row = document.createElement('tr');
+                row.className = 'task-row';
+                row.dataset.id = item.id;
+                row.dataset.level = level;
+                row.draggable = true;
+                
+                // Add milestone classes
+                if (item.is_milestone && level === 0) {
+                    row.classList.add('main-milestone');
+                } else if (item.is_milestone) {
+                    row.classList.add('milestone');
+                }
+                
+                // Drag and drop handlers
+                row.addEventListener('dragstart', handleDragStart);
+                row.addEventListener('dragover', handleDragOver);
+                row.addEventListener('drop', handleDrop);
+                row.addEventListener('dragend', handleDragEnd);
+                row.addEventListener('dragleave', handleDragLeave);
+                
+                // Click handler for link mode
+                row.addEventListener('click', () => handleRowClick(item.id));
+                
+                // Name cell with expansion
+                const nameCell = document.createElement('td');
+                const nameDiv = document.createElement('div');
+                nameDiv.className = 'task-name';
+                
+                // Indentation
+                for (let i = 0; i < level; i++) {
+                    const indent = document.createElement('span');
+                    indent.className = 'indent';
+                    nameDiv.appendChild(indent);
+                }
+                
+                // Expansion icon
+                if (item.children && item.children.length > 0) {
+                    const expandIcon = document.createElement('span');
+                    expandIcon.className = 'expand-icon';
+                    expandIcon.textContent = expandedItems.has(item.id) ? '▼' : '▶';
+                    expandIcon.onclick = () => toggleExpand(item.id);
+                    nameDiv.appendChild(expandIcon);
+                }
+                
+                nameDiv.appendChild(document.createTextNode(item.name));
+                nameCell.appendChild(nameDiv);
+                row.appendChild(nameCell);
+                
+                // Duration
+                const durationCell = document.createElement('td');
+                if (!item.is_milestone) {
+                    const durationInput = document.createElement('input');
+                    durationInput.type = 'number';
+                    durationInput.value = item.duration;
+                    durationInput.onchange = (e) => updateItemField(item.id, 'duration', e.target.value);
+                    durationCell.appendChild(durationInput);
+                } else {
+                    durationCell.textContent = item.duration;
+                }
+                row.appendChild(durationCell);
+                
+                // Price
+                const priceCell = document.createElement('td');
+                if (!item.is_milestone) {
+                    const priceInput = document.createElement('input');
+                    priceInput.type = 'number';
+                    priceInput.value = item.price;
+                    priceInput.onchange = (e) => updateItemField(item.id, 'price', e.target.value);
+                    priceCell.appendChild(priceInput);
+                } else {
+                    priceCell.textContent = '$' + item.price.toLocaleString();
+                }
+                row.appendChild(priceCell);
+                
+                // Start Date
+                const startCell = document.createElement('td');
+                if (!item.is_milestone) {
+                    const startInput = document.createElement('input');
+                    startInput.type = 'text';
+                    startInput.value = item.start_date;
+                    startInput.placeholder = 'MM/DD/YY';
+                    startInput.onchange = (e) => updateItemField(item.id, 'start_date', e.target.value);
+                    startCell.appendChild(startInput);
+                } else {
+                    startCell.textContent = item.start_date;
+                }
+                row.appendChild(startCell);
+                
+                // End Date
+                const endCell = document.createElement('td');
+                endCell.textContent = item.end_date;
+                row.appendChild(endCell);
+                
+                // Predecessor
+                const predCell = document.createElement('td');
+                predCell.textContent = item.predecessor_name || '';
+                row.appendChild(predCell);
+                
+                // Type
+                const typeCell = document.createElement('td');
+                if (!item.is_milestone && item.predecessor_id) {
+                    const typeSelect = document.createElement('select');
+                    ['FS', 'SS', 'FF', 'SF'].forEach(type => {
+                        const option = document.createElement('option');
+                        option.value = type;
+                        option.textContent = type;
+                        option.selected = type === item.predecessor_type;
+                        typeSelect.appendChild(option);
+                    });
+                    typeSelect.onchange = (e) => updateItemField(item.id, 'predecessor_type', e.target.value);
+                    typeCell.appendChild(typeSelect);
+                } else {
+                    typeCell.textContent = item.predecessor_type || '';
+                }
+                row.appendChild(typeCell);
+                
+                // Enabled
+                const enabledCell = document.createElement('td');
+                const enabledCheck = document.createElement('input');
+                enabledCheck.type = 'checkbox';
+                enabledCheck.checked = item.enabled;
+                enabledCheck.onchange = (e) => updateItemField(item.id, 'enabled', e.target.checked);
+                enabledCell.appendChild(enabledCheck);
+                row.appendChild(enabledCell);
+                
+                // Actions
+                const actionsCell = document.createElement('td');
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'action-btn delete';
+                deleteBtn.textContent = '🗑️';
+                deleteBtn.onclick = () => deleteItem(item.id);
+                actionsCell.appendChild(deleteBtn);
+                row.appendChild(actionsCell);
+                
+                tbody.appendChild(row);
+                
+                // Render children if expanded
+                if (item.children && expandedItems.has(item.id)) {
+                    item.children.forEach(child => renderItem(child, level + 1, true));
+                }
+            }
+            
+            tasks.forEach(item => renderItem(item));
+        }
+        
+        function toggleExpand(itemId) {
+            if (expandedItems.has(itemId)) {
+                expandedItems.delete(itemId);
+            } else {
+                expandedItems.add(itemId);
+            }
+            renderTable();
+        }
+        
+        function toggleLinkMode() {
+            linkMode = !linkMode;
+            linkSourceId = null;
+            
+            const btn = document.getElementById('linkModeBtn');
+            const infoBar = document.getElementById('infoBar');
+            
+            if (linkMode) {
+                btn.textContent = '🔗 Link Mode (On)';
+                btn.classList.add('active');
+                infoBar.classList.add('active');
+                document.querySelectorAll('.task-row').forEach(row => {
+                    row.classList.add('link-mode');
+                });
+            } else {
+                btn.textContent = '🔗 Link Mode (Off)';
+                btn.classList.remove('active');
+                infoBar.classList.remove('active');
+                document.querySelectorAll('.task-row').forEach(row => {
+                    row.classList.remove('link-mode', 'link-source');
+                });
+            }
+        }
+        
+        function handleRowClick(itemId) {
+            if (!linkMode) return;
+            
+            if (!linkSourceId) {
+                // Select source
+                linkSourceId = itemId;
+                document.querySelector(`[data-id="${itemId}"]`).classList.add('link-source');
+                document.getElementById('infoBar').textContent = 'Now click on the task that should follow this one.';
+            } else if (linkSourceId !== itemId) {
+                // Set predecessor link
+                setPredecessor(itemId, linkSourceId);
+                
+                // Reset link mode
+                document.querySelector(`[data-id="${linkSourceId}"]`).classList.remove('link-source');
+                linkSourceId = null;
+                document.getElementById('infoBar').textContent = 'Link created! Click another task to start a new link.';
+                
+                renderTable();
+            }
+        }
+        
+        function handleDragStart(e) {
+            if (linkMode) return;
+            
+            draggedElement = e.target;
+            draggedItemId = e.target.dataset.id;
+            e.target.classList.add('dragging');
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/html', e.target.innerHTML);
+        }
+        
+        function handleDragOver(e) {
+            if (e.preventDefault) {
+                e.preventDefault();
+            }
+            e.dataTransfer.dropEffect = 'move';
+            
+            const row = e.target.closest('.task-row');
+            if (row && row !== draggedElement) {
+                row.classList.add('drag-over');
+            }
+            
+            return false;
+        }
+        
+        function handleDrop(e) {
+            if (e.stopPropagation) {
+                e.stopPropagation();
+            }
+            
+            const targetRow = e.target.closest('.task-row');
+            if (targetRow && draggedElement && targetRow !== draggedElement) {
+                const targetId = targetRow.dataset.id;
+                const draggedId = draggedItemId;
+                
+                // Reorder items
+                reorderItems(draggedId, targetId);
+                renderTable();
+            }
+            
+            return false;
+        }
+        
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(row => {
+                row.classList.remove('drag-over');
+            });
+        }
+        
+        function handleDragLeave(e) {
+            const row = e.target.closest('.task-row');
+            if (row) {
+                row.classList.remove('drag-over');
+            }
+        }
+        
+        function updateItemField(itemId, field, value) {
+            // Send update to Streamlit
+            window.parent.postMessage({
+                type: 'update',
+                itemId: itemId,
+                field: field,
+                value: value
+            }, '*');
+        }
+        
+        function setPredecessor(itemId, predecessorId) {
+            window.parent.postMessage({
+                type: 'setPredecessor',
+                itemId: itemId,
+                predecessorId: predecessorId
+            }, '*');
+        }
+        
+        function reorderItems(draggedId, targetId) {
+            window.parent.postMessage({
+                type: 'reorder',
+                draggedId: draggedId,
+                targetId: targetId
+            }, '*');
+        }
+        
+        function addNewItem() {
+            window.parent.postMessage({
+                type: 'addItem'
+            }, '*');
+        }
+        
+        function deleteItem(itemId) {
+            if (confirm('Delete this item and all its children?')) {
+                window.parent.postMessage({
+                    type: 'delete',
+                    itemId: itemId
+                }, '*');
+            }
+        }
+        
+        function calculateDates() {
+            window.parent.postMessage({
+                type: 'calculateDates'
+            }, '*');
+        }
+        
+        // Listen for data from Streamlit
+        window.addEventListener('message', (event) => {
+            if (event.data.type === 'updateTasks') {
+                tasks = event.data.tasks;
+                renderTable();
+            }
+        });
+        
+        // Initialize
+        initializeTasks();
+    </script>
+</body>
+</html>
